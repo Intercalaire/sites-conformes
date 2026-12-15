@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import requests
@@ -32,7 +33,7 @@ class ShortcutsPanel(Component):
     order = 50
 
     def get_context_data(self, parent_content=None):
-        site = Site.objects.filter(is_default_site=True).first()
+        site = Site.objects.select_related("root_page").filter(is_default_site=True).first()
         home_page = site.root_page
         home_page_edit = reverse("wagtailadmin_pages:edit", args=(quote(home_page.pk),))
         pages_list = reverse("wagtailadmin_explore", args=(quote(home_page.pk),))
@@ -60,35 +61,38 @@ class TutorialsPanel(Component):
     TUTORIAL_PANEL_CACHE_KEY = "tutorials_panel"
     TUTORIAL_PANEL_CACHE_TIMEOUT = 60 * 60 * 24 * 7  # Cache for one week
 
+    TUTORIALS_API_URL = "https://sites.beta.gouv.fr/api/v2/pages/"
+
+    def fetch_tutorial(self, page_id):
+        res = requests.get(
+            f"{self.TUTORIALS_API_URL}{page_id}/",
+            params={"fields": "title,preview_image_render,-body"},
+            timeout=5,
+        )
+        res.raise_for_status()
+        page_data = res.json()
+        return {
+            "title": page_data["title"],
+            "image": page_data["preview_image_render"]["full_url"],
+            "url": page_data["meta"]["html_url"],
+        }
+
+    def fetch_tutorials(self):
+        res = requests.get(self.TUTORIALS_API_URL, params={"child_of": 107}, timeout=5)
+        res.raise_for_status()
+        page_ids = [page["id"] for page in res.json()["items"]]
+        if not page_ids:
+            return []
+        # The pages are fetched concurrently so the dashboard waits for one round trip, not one per tutorial
+        with ThreadPoolExecutor(max_workers=len(page_ids)) as executor:
+            return list(executor.map(self.fetch_tutorial, page_ids))
+
     def get_context_data(self, parent_content=None):
         tutorials = cache.get(self.TUTORIAL_PANEL_CACHE_KEY)
 
         if tutorials is None:
             try:
-                res = requests.get(
-                    "https://sites.beta.gouv.fr/api/v2/pages/",
-                    params={
-                        "child_of": 107,
-                    },
-                    timeout=5,
-                )
-                res.raise_for_status()
-                tutorials = []
-                for page in res.json()["items"]:
-                    page_res = requests.get(
-                        f'https://sites.beta.gouv.fr/api/v2/pages/{page["id"]}/',
-                        params={"fields": "title,preview_image_render,-body"},
-                        timeout=5,
-                    )
-                    page_res.raise_for_status()
-                    page_data = page_res.json()
-                    tutorials.append(
-                        {
-                            "title": page_data["title"],
-                            "image": page_data["preview_image_render"]["full_url"],
-                            "url": page_data["meta"]["html_url"],
-                        }
-                    )
+                tutorials = self.fetch_tutorials()
             except requests.RequestException:
                 tutorials = []
 

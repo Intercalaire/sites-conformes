@@ -1,3 +1,4 @@
+import threading
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -109,6 +110,28 @@ class TestGetAllNotifications(TestCase):
         }
         item.update(kwargs)
         return item
+
+    # --- Performance ---
+
+    @patch("sites_conformes.dashboard.notifications.requests.get")
+    @patch("sites_conformes.dashboard.notifications.current_version", "2.0.0")
+    @override_settings(ADVERTISE_LATEST_VERSION=True)
+    def test_version_and_notifications_are_fetched_concurrently(self, mock_get):
+        # Each request waits for the other one: sequential fetches break the barrier
+        barrier = threading.Barrier(2, timeout=2)
+
+        def fake_get(url, timeout):
+            barrier.wait()
+            response = MagicMock()
+            response.json.return_value = {"tag_name": "v3.0.0", "items": [self._valid_item()]}
+            return response
+
+        mock_get.side_effect = fake_get
+
+        items = get_all_notifications()
+
+        self.assertEqual([item["title"] for item in items][1:], ["Notification de test"])
+        self.assertIn("3.0.0", items[0]["title"])
 
     # --- URL ---
 

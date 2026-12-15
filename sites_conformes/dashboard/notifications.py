@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import requests
@@ -108,10 +109,12 @@ def get_all_notifications():
     if cached is not None:
         return cached
 
-    items = []
-    items = push_version_notification(items)
+    # Both sources are remote: fetch them concurrently so the dashboard waits for the slowest one only
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        remote_items = executor.submit(fetch_notifications)
+        items = push_version_notification([])
 
-    for item in fetch_notifications():
+    for item in remote_items.result():
         if is_valid_notification(item) and should_display_notification(item):
             items.append(item)
 

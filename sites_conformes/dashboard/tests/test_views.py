@@ -1,3 +1,4 @@
+import threading
 from datetime import date
 from unittest.mock import MagicMock, patch
 
@@ -92,6 +93,10 @@ class ShortcutsPanelTestCase(TestCase):
         self.assertIn(str(site.pk), context["settings_url"])
         self.assertEqual(context["main_menus"], reverse("wagtailsnippets_sites_conformes_menus_mainmenu:list"))
 
+    def test_context_needs_a_single_query(self):
+        with self.assertNumQueries(1):
+            ShortcutsPanel().get_context_data()
+
 
 class TutorialsPanelTestCase(TestCase):
     def setUp(self):
@@ -129,6 +134,41 @@ class TutorialsPanelTestCase(TestCase):
 
         self.assertEqual(context["tutorials"], [])
         self.assertEqual(cache.get(TutorialsPanel.TUTORIAL_PANEL_CACHE_KEY), [])
+
+    @patch("sites_conformes.dashboard.views.requests.get")
+    def test_tutorial_pages_are_fetched_concurrently(self, mock_get):
+        # Each page request waits for the other one: a sequential fetch breaks the barrier
+        barrier = threading.Barrier(2, timeout=2)
+
+        def fake_get(url, params, timeout):
+            response = MagicMock()
+            if "child_of" in params:
+                response.json.return_value = {"items": [{"id": 1}, {"id": 2}]}
+                return response
+            barrier.wait()
+            page_id = url.rstrip("/").rsplit("/", 1)[-1]
+            response.json.return_value = {
+                "title": f"Tuto {page_id}",
+                "preview_image_render": {"full_url": f"https://example.com/{page_id}.png"},
+                "meta": {"html_url": f"https://example.com/{page_id}/"},
+            }
+            return response
+
+        mock_get.side_effect = fake_get
+
+        tutorials = TutorialsPanel().get_context_data()["tutorials"]
+
+        self.assertEqual([tutorial["title"] for tutorial in tutorials], ["Tuto 1", "Tuto 2"])
+
+    def test_tutorial_images_are_lazy_loaded(self):
+        cache.set(
+            TutorialsPanel.TUTORIAL_PANEL_CACHE_KEY,
+            [{"title": "Tuto", "image": "https://example.com/img.png", "url": "https://example.com/"}],
+        )
+
+        html = TutorialsPanel().render_html({})
+
+        self.assertIn('loading="lazy"', html)
 
 
 class NotificationPanelTestCase(TestCase):

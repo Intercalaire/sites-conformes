@@ -25,7 +25,11 @@
              class="w-body-text">
             {% if tutorial.image %}
               <div class="sf-card__wrapper sf-card__wrapper--image">
-                <img class="sf-card__image" src="{{ tutorial.image }}" alt="Preview image">
+                <img class="sf-card__image"
+                     src="{{ tutorial.image }}"
+                     alt="Preview image"
+                     loading="lazy"
+                     decoding="async">
               </div>
             {% else %}
               <div class="sf-card__wrapper sf-card__wrapper--icon">
